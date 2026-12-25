@@ -777,8 +777,10 @@
         [N.G4, 3, N.G3]
       ];
 
+      const activeNodes = new Set();
+
       function playChime(freq, startTime, duration, vol = 0.09) {
-        if (!audioCtx || !freq) return;
+        if (!audioCtx || !freq || !musicPlaying) return;
         const osc = audioCtx.createOscillator();
         const overtone = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
@@ -801,6 +803,13 @@
         overGain.connect(gain);
         gain.connect(audioCtx.destination);
 
+        const entry = { osc, overtone, gain };
+        activeNodes.add(entry);
+        osc.onended = () => {
+          activeNodes.delete(entry);
+          try { gain.disconnect(); } catch (_) {}
+        };
+
         osc.start(startTime);
         overtone.start(startTime);
         osc.stop(startTime + duration * 1.35);
@@ -808,7 +817,7 @@
       }
 
       function scheduleNextNote() {
-        if (!musicPlaying || !audioCtx) return;
+        if (!musicPlaying || !audioCtx || document.hidden) return;
         const [freq, beats, bass] = melody[noteIndex];
         const beatSec = 0.37;
         const now = audioCtx.currentTime + 0.02;
@@ -821,6 +830,7 @@
       }
 
       function startMusic() {
+        if (document.hidden) return;
         if (!audioCtx) {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return;
@@ -840,8 +850,29 @@
         musicPlaying = false;
         if (musicTimer) clearTimeout(musicTimer);
         musicTimer = null;
+
+        // Immediately stop any ringing chimes
+        activeNodes.forEach(({ osc, overtone, gain }) => {
+          try { osc.stop(); } catch (_) {}
+          try { overtone.stop(); } catch (_) {}
+          try { gain.disconnect(); } catch (_) {}
+        });
+        activeNodes.clear();
+
+        // Suspend AudioContext so mobile browsers immediately release audio
+        if (audioCtx && audioCtx.state === 'running') {
+          audioCtx.suspend().catch(() => {});
+        }
         updateSoundBtn();
       }
+
+      // Stop music whenever user leaves the tab, minimizes the browser, locks screen, or closes the app
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopMusic();
+      });
+      window.addEventListener('pagehide', stopMusic);
+      window.addEventListener('beforeunload', stopMusic);
+      document.addEventListener('freeze', stopMusic);
 
       const somBtn = document.getElementById('som');
       const somLabel = document.getElementById('som-label');
